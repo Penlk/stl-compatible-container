@@ -9,6 +9,8 @@
 #include "node_list.h"
 #include "iterator.h"
 
+#include  <iostream>
+
 template<typename T, size_t NodeMaxSize = 10, typename Allocator = std::allocator<T>>
 class unrolled_list {
 private:
@@ -17,47 +19,115 @@ public:
     using value_type = T;
     using reference = value_type&;
     using const_reference = const value_type&;
-    using iterator = const_iterator_unrolled_list<iterator_val, NodeMaxSize>;
-    using const_iterator = const_iterator_unrolled_list<iterator_val, NodeMaxSize>;
+    using iterator = iterator_unrolled_list<iterator_val, NodeMaxSize>;
+    using const_iterator = iterator_unrolled_list<iterator_value<const T>, NodeMaxSize>;
     using difference_type = typename iterator::difference_type;
     using size_type = typename std::make_unsigned<difference_type>::type;
 private:
     using Node = NodeUnrolledList<iterator_val, NodeMaxSize>;
 public:
-    using alloc_type = std::allocator_traits<Allocator>;
+    using alloc_type = Allocator;
     using alloc_node = std::allocator_traits<alloc_type>::template rebind_alloc<Node>;
 public:
+    unrolled_list(Allocator& alloc) : start_node_(Node(true)), end_node_(Node(true)), size_(0) {
+        allocator_ = alloc;
+        start_node_.next_node_ = &end_node_;
+        end_node_.prev_node_ = &start_node_;
+    }
     //required Container
-    unrolled_list() noexcept : start_node_(nullptr), end_node_(nullptr), size_(0) {}
-
-    unrolled_list(unrolled_list&& other) noexcept 
-    : start_node_(other.start_node_), end_node_(other.end_node_), size_(other.size_) {
-        other.start_node_ = nullptr;
-        other.end_node_ = nullptr;
+    unrolled_list() noexcept : start_node_(Node(true)), end_node_(Node(true)), size_(0) {
+        start_node_.next_node_ = &end_node_;
+        end_node_.prev_node_ = &start_node_;
     }
 
-    unrolled_list(unrolled_list& other) {
+    unrolled_list(unrolled_list& other)
+    : start_node_(Node(true)), end_node_(Node(true)) {
+        unrolled_list<value_type, NodeMaxSize, alloc_type> temp_list;
 
+        iterator it = other.begin();
+        Node* temp = &temp_list.start_node_;
+        while (it != other.end()) {
+            if (it.node != temp) {
+                Node* new_node = Node::BuyNode(allocator_);
+
+                temp->next_node_ = new_node;
+                new_node->prev_node_ = temp;
+                temp = new_node;
+            }
+
+
+            temp->InitializeValue(allocator_, temp->size_, *it);
+            ++temp->size_;
+        }
+
+        std::swap(*this, temp_list);
+        size_ = other.size_;
     }
 
-    unrolled_list& operator=(unrolled_list& other) {}
-    unrolled_list& operator=(unrolled_list&& other) {}
-    iterator begin() noexcept {}
-    iterator end() noexcept {}
-    const_iterator cbegin() const noexcept {}
-    const_iterator cend() const noexcept {}
-    const_iterator begin() const noexcept {}
-    const_iterator end() const noexcept {}
+    unrolled_list& operator=(unrolled_list& other) {
+        if (this == &other) return *this;
+
+        unrolled_list<value_type, NodeMaxSize, alloc_type> temp_list;
+
+        iterator it = other.begin();
+        Node* temp = &temp_list.start_node_;
+        while (it != other.end()) {
+            if (it.node != temp) {
+                Node* new_node = Node::BuyNode(allocator_);
+
+                temp->next_node_ = new_node;
+                new_node->prev_node_ = temp;
+                temp = new_node;
+            }
+
+
+            temp->InitializeValue(allocator_, temp->size_, *it);
+            ++temp->size_;
+        }
+
+        std::swap(*this, temp_list);
+        size_ = other.size_;
+    }
+    // unrolled_list& operator=(unrolled_list&& other) {}
+    iterator begin() noexcept {
+        return iterator(start_node_.next_node_, 0);
+    }
+
+    iterator end() noexcept {
+        return iterator(&end_node_, 0);
+    }
+
+    const_iterator cbegin() const noexcept {
+        return const_iterator(start_node_.next_node_, 0);
+    }
+    
+    const_iterator cend() const noexcept {
+        return const_iterator(&end_node_, 0);
+    }
+    
+    const_iterator begin() const noexcept {
+        cbegin();
+    }
+
+    const_iterator end() const noexcept {
+        cend();
+    }
 
     bool operator==(const unrolled_list& other) {
         return std::equal(begin(), end(), other.begin(), other.end());
     }
-    
+
     bool operator!=(const unrolled_list& other) {
         return !(*this == other);
     }
-    
-    void swap(const unrolled_list& rhs) {}
+
+    void swap(const unrolled_list& rhs) noexcept {
+        std::swap(size_, rhs.size_);
+        std::swap(allocator_, rhs.allocator_);
+        std::swap(allocator_node_, rhs.allocator_node_);
+        std::swap(start_node_, rhs.start_node_);
+        std::swap(end_node_, rhs.end_node_);
+    }
 
     size_type size() const noexcept {
         return size_;
@@ -72,14 +142,17 @@ public:
     }
 
     ~unrolled_list() {
-        iterator it = begin();
-        while (it != end()) {
-            
-        }
+        Node::FreeNonHead(allocator_node_, allocator_, start_node_.next_node_);
     }
 
     //methods for unrolled linked list
-    void insert() {
+    void insert(const_iterator& it, const value_type& value) {
+        Node* node = it.node;
+
+        if (node->IsFull()) {
+            Node* new_node = Node::BuyNode(allocator_node_);
+            Node::MoveDataNode(allocator_, node, new_node, NodeMaxSize / 2, node->size_);
+        }
 
     }
 
@@ -92,57 +165,106 @@ public:
     }
 
     void push_back(const_reference value) {
-        if (!end_node_) {
-            end_node_ = Node::BuyNode(allocator_node_);
-            start_node_ = end_node_;
+        if (end_node_.prev_node_ == &start_node_) {
+            Node* new_node = Node::BuyNode(allocator_node_);
+            start_node_.next_node_ = new_node;
+            end_node_.prev_node_ = new_node;
+            new_node->next_node_ = &end_node_;
+            new_node->prev_node_ = &start_node_;
         }
 
-        if (end_node_->IsFull()) {
+        Node* last_node = end_node_.prev_node_;
+
+        if (last_node->IsFull()) {
             Node* new_node = Node::BuyNode(allocator_node_);
-            new_node->PushBack(value);
+        
+            try {
+                new_node->PushBack(allocator_node_, value);
+            } catch(...) {
+                Node::FreeNode(allocator_node_, allocator_, new_node);
+                throw;
+            }
+            
+            new_node->next_node_ = &end_node_;
+            new_node->prev_node_ = last_node;
+            end_node_.prev_node_ = new_node;
+            last_node->next_node_ = new_node;
         } else {
-            end_node_->PushBack(value);
+            last_node->PushBack(allocator_node_, value);
         }
+
         ++size_;
     }
 
     void pop_back() noexcept {
-        if (!end_node_) return;
+        if (end_node_.prev_node_ == &start_node_) return;
 
-        end_node_->PopBack(allocator_node_);
-        
-        if (!end_node_->size_) {
-            Node* old_end = end_node_;
-            if (end_node_->prev_node_) {
-                end_node_ = end_node_->prev_node_;
-                end_node_->next_node_ = nullptr;
-            } else {
-                start_node_ = end_node_ = nullptr;
-            }
-            Node::FreeNode(allocator_, old_end);
+        Node* last_node = end_node_.prev_node_;
+        last_node->PopBack(allocator_node_);
+
+        if (!last_node->size_) {
+            end_node_.prev_node_ = last_node->prev_node_;
+            last_node->prev_node_->next_node_ = &end_node_;
+            Node::FreeNode(allocator_, last_node);
         }
         --size_;
     }
 
-    void push_front() {
+    void push_front(const_reference value) {
+        if (end_node_.prev_node_ == &start_node_) {
+            Node* new_node = Node::BuyNode(allocator_node_);
+            start_node_.next_node_ = new_node;
+            end_node_.prev_node_ = new_node;
+            new_node->next_node_ = &end_node_;
+            new_node->prev_node_ = &start_node_;
+        }
+        
+        Node* first_node = start_node_.next_node_;
+        
+        if (first_node->IsFull()) {
+            Node* new_node = Node::BuyNode(allocator_node_);
 
+            try {
+                new_node->PushFront(allocator_, value);
+            } catch (...) {
+                Node::FreeNode(allocator_node_, allocator_, new_node);
+            }
+
+            new_node->prev_node_ = &start_node_;
+            new_node->next_node_ = first_node;
+            start_node_.next_node_ = new_node;
+            first_node->prev_node_ = new_node;
+        } else {
+            first_node->PushFront(allocator_, value);
+        }
+        ++size_;
     }
 
     void pop_front() noexcept(std::is_nothrow_copy_constructible_v<T>) {
+        if (end_node_.prev_node_ == &start_node_) return;
 
+        Node* first_node = end_node_.prev_node_;
+        first_node->PopFront(allocator_node_);
+
+        if (!first_node->size_) {
+            start_node_.next_node_ = first_node->next_node_;
+            first_node->next_node_->prev_node_ = &start_node_;
+            Node::FreeNode(allocator_, first_node);
+        }
+        --size_;
     }
-    
+
 private:
-    Node* start_node_;
-    Node* end_node_;
+    Node start_node_;
+    Node end_node_;
     size_type size_;
     alloc_type allocator_;
     alloc_node allocator_node_;
 };
 
-template<typename T, size_t NodeMaxSize = 10, typename Allocator = std::allocator<T>>
-void swap(const unrolled_list<T, NodeMaxSize, Allocator>& lhs, const unrolled_list<T, NodeMaxSize, Allocator>& rhs) {
+// template<typename T, size_t NodeMaxSize = 10, typename Allocator = std::allocator<T>>
+// void swap(const unrolled_list<T, NodeMaxSize, Allocator>& lhs, const unrolled_list<T, NodeMaxSize, Allocator>& rhs) {
 
-}
+// }
 
 #endif
