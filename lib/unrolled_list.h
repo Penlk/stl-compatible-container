@@ -23,6 +23,8 @@ public:
     using const_iterator = iterator_unrolled_list<iterator_value<const T>, NodeMaxSize>;
     using difference_type = typename iterator::difference_type;
     using size_type = typename std::make_unsigned<difference_type>::type;
+    using reverse_iterator = std::reverse_iterator<iterator>;
+    using const_reverse_iterator = std::reverse_iterator<const_iterator>;
 private:
     using Node = NodeUnrolledList<iterator_val, NodeMaxSize>;
 public:
@@ -88,7 +90,7 @@ public:
         std::swap(*this, temp_list);
         size_ = other.size_;
     }
-    // unrolled_list& operator=(unrolled_list&& other) {}
+
     iterator begin() noexcept {
         return iterator(start_node_.next_node_, 0);
     }
@@ -145,32 +147,114 @@ public:
         Node::FreeNonHead(allocator_node_, allocator_, start_node_.next_node_);
     }
 
-    //methods for unrolled linked list
+    //reversible container
+    reverse_iterator rbegin() {
+        return reverse_iterator(end());
+    }
+
+    reverse_iterator rend() {
+        return reverse_iterator(begin());
+    }
+
+    const_reverse_iterator rcbegin() const {
+        return const_reverse_iterator(end());
+    }
+
+    const_reverse_iterator rcend() const {
+        return const_reverse_iterator(begin());
+    }
+    
+    const_reverse_iterator rbegin() const {
+        return rcbegin();
+    }
+
+    const_reverse_iterator rend() const {
+        return rcend();
+    }
+
+    //sequnce container
     void insert(const_iterator& it, const value_type& value) {
-        Node* node = it.node;
-
-        if (node->IsFull()) {
-            Node* new_node = Node::BuyNode(allocator_node_);
-            Node::MoveDataNode(allocator_, node, new_node, NodeMaxSize / 2, node->size_);
-        }
-
-    }
-
-    void erase() noexcept(std::is_nothrow_copy_constructible_v<T>){
-
-    }
-
-    void clear() noexcept {
-
-    }
-
-    void push_back(const_reference value) {
+        bool is_buy_start = false;
         if (end_node_.prev_node_ == &start_node_) {
             Node* new_node = Node::BuyNode(allocator_node_);
             start_node_.next_node_ = new_node;
             end_node_.prev_node_ = new_node;
             new_node->next_node_ = &end_node_;
             new_node->prev_node_ = &start_node_;
+            is_buy_start = true;
+        }
+
+        Node* node = it.node;
+        size_type index = it.index_of_node;
+
+        if (node == end_node_) {
+            node = end_node_.prev_node_;
+            index = node->size_;
+        }
+
+        if (node->IsFull()) {
+            Node* new_node = Node::BuyNode(allocator_node_);
+            Node::MoveDataNode(allocator_, node, new_node, NodeMaxSize / 2, node->size_);
+
+            new_node->next_node_ = node->next_node_;
+            new_node->prev_node_ = node;
+            node->next_node_->prev_node_ = new_node;
+            node->next_node_ = new_node;
+
+            if (index > node->size_) {
+                index -= node->size_;
+                node = new_node;
+            }
+        }
+
+        try {
+            if (index == node->size_) {
+                node->PushBack(allocator_, value);
+            } else {
+                node->Insert(allocator_, index, value);
+            }
+        } catch (...) {
+            if (is_buy_start) {
+                Node* del = end_node_.prev_node_;
+                start_node_.next_node_ = &end_node_;
+                end_node_.prev_node_ = &start_node_;
+                Node::FreeNode(allocator_node_, allocator_, del);
+            }
+            throw;
+        }
+        ++size_;
+    }
+
+    void erase(iterator it) noexcept(std::is_nothrow_copy_constructible_v<T>) {
+        if (it.node == &end_node_) return; // Нельзя удалить end()
+    
+        Node* node = it.node;
+        size_type index = it.index_of_node;
+    
+        node->Erase(allocator_, index);
+        --size_;
+    
+        if (node->size_ == 0 && node != &start_node_) {
+            node->prev_node_->next_node_ = node->next_node_;
+            node->next_node_->prev_node_ = node->prev_node_;
+            Node::FreeNode(allocator_node_, allocator_, node);
+        }
+    }
+    
+
+    void clear() noexcept {
+
+    }
+
+    void push_back(const_reference value) {
+        bool is_buy_start = false;
+        if (end_node_.prev_node_ == &start_node_) {
+            Node* new_node = Node::BuyNode(allocator_node_);
+            start_node_.next_node_ = new_node;
+            end_node_.prev_node_ = new_node;
+            new_node->next_node_ = &end_node_;
+            new_node->prev_node_ = &start_node_;
+            is_buy_start = true;
         }
 
         Node* last_node = end_node_.prev_node_;
@@ -190,7 +274,16 @@ public:
             end_node_.prev_node_ = new_node;
             last_node->next_node_ = new_node;
         } else {
-            last_node->PushBack(allocator_node_, value);
+            try {
+                last_node->PushBack(allocator_node_, value);
+            } catch (...) {
+                if (is_buy_start) {
+                    start_node_.next_node_ = &end_node_;
+                    end_node_.prev_node_ = &start_node_;
+                    Node::FreeNode(allocator_node_, allocator_, last_node);
+                }
+                throw;
+            }
         }
 
         ++size_;
@@ -211,12 +304,14 @@ public:
     }
 
     void push_front(const_reference value) {
+        bool is_buy_start = false;
         if (end_node_.prev_node_ == &start_node_) {
             Node* new_node = Node::BuyNode(allocator_node_);
             start_node_.next_node_ = new_node;
             end_node_.prev_node_ = new_node;
             new_node->next_node_ = &end_node_;
             new_node->prev_node_ = &start_node_;
+            is_buy_start = true;
         }
         
         Node* first_node = start_node_.next_node_;
@@ -235,7 +330,16 @@ public:
             start_node_.next_node_ = new_node;
             first_node->prev_node_ = new_node;
         } else {
-            first_node->PushFront(allocator_, value);
+            try {
+                first_node->PushFront(allocator_, value);
+            } catch (...) {
+                if (is_buy_start) {
+                    start_node_.next_node_ = &end_node_;
+                    end_node_.prev_node_ = &start_node_;
+                    Node::FreeNode(allocator_node_, allocator_, first_node);
+                    throw;
+                }
+            }
         }
         ++size_;
     }
