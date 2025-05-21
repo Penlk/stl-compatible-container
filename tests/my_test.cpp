@@ -2,7 +2,7 @@
 #include <gmock/gmock.h>
 #include <list>
 #include <algorithm>
-#include "unrolled_list.h" // замените на путь к вашему заголовочному файлу
+#include "unrolled_list.h"
 
 TEST(UnrolledLinkedList, PushBackAndIteration) {
     std::list<int> std_list;
